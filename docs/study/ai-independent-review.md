@@ -58,6 +58,20 @@ Post post = new Post(title, command.content());
 `doesNotCallRepositoryWhenDomainValidationFails`의 공백 포함 101자 제목 검증이다.
 ArchUnit은 계층 의존성을 검사하므로 이 기능 결함에서는 통과한다.
 
+## 3. 수정과 통과 검증
+
+`trim()`을 제거하고 입력 제목을 그대로 `Post`에 전달하도록 수정했다.
+원본의 공백과 길이가 domain 검증까지 유지되며, 기존 테스트의 assertion은 변경하지 않았다.
+
+```powershell
+.\gradlew.bat test --rerun-tasks
+```
+
+전체 테스트 83개가 모두 통과했다. 서비스 테스트 18개, ArchUnit 5개,
+HTTP 연동 테스트 18개, domain 테스트 20개, JPA 저장소 테스트 2개,
+Controller 테스트 19개, 컨텍스트 로딩 테스트 1개다.
+별도 전체 build 명령은 이번 커밋 실습에서는 실행하지 않았다.
+
 ## 평가 범위
 
 별도 리뷰 AI가 하나의 의도적 변경에서 발생하는 두 영향을 찾아냈고, 테스트로 대조했다.

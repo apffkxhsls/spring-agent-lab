@@ -15,8 +15,7 @@ public class CreatePostService implements CreatePostUseCase {
 
     @Override
     public Long createPost(CreatePostCommand command) {
-        String title = command.title() == null ? null : command.title().trim();
-        Post post = new Post(title, command.content());
+        Post post = new Post(command.title(), command.content());
         return postRepository.save(post);
     }
 }
