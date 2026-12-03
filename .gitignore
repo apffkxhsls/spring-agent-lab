@@ -35,3 +35,10 @@ out/
 
 ### VS Code ###
 .vscode/
+
+### Local AI tools and credentials ###
+.tools/
+.env
+.env.*
+!.env.example
+!**/.env.example

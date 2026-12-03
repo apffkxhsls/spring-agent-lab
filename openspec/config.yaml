@@ -1,0 +1,34 @@
+schema: spec-driven
+
+context: |
+  Language: Korean
+  All artifacts must be written in Korean.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Java 21 Spring Boot project using clean architecture, Gradle, JPA and H2.
+  Follow AGENTS.md and docs/development-workflow.md.
+  Existing post behavior is defined in docs/features/create-post.md.
+  Discord intake is external tooling under workflows/, separate from Spring API layers.
+  The Discord assistant uses Gemini API, with credentials kept in ignored local .env files.
+  Write all commit descriptions in Korean.
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
