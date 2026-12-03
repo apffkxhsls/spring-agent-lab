@@ -31,4 +31,5 @@ $installedVersion = & $executable --version
 if ($LASTEXITCODE -ne 0 -or $installedVersion.Trim() -ne $version) {
     throw "Expected OpenSpec $version, got $installedVersion."
 }
+Remove-Item -LiteralPath $archivePath -Force
 Write-Output "OpenSpec $installedVersion installed in $installDirectory (SHA-256 verified)."
