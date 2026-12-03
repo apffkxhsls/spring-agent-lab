@@ -9,6 +9,7 @@ import discord
 
 from assistant import AssistantError, Evidence, GeminiAssistant, render_reply
 from decisions import DecisionStore
+from developer import GitHubProject
 from settings import PROJECT_ROOT, Settings
 
 
@@ -54,13 +55,14 @@ def accepts_message(message, forum_id):
 
 
 class ForumBot(discord.Client):
-    def __init__(self, settings, assistant, decisions=None):
+    def __init__(self, settings, assistant, decisions=None, github=None):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.settings = settings
         self.assistant = assistant
         self.decisions = decisions
+        self.github = github
         self.processed = OrderedDict()
         self.thread_locks = {}
 
@@ -105,6 +107,9 @@ class ForumBot(discord.Client):
                 self.remember(message.id)
                 return
             try:
+                if await self.handle_developer(message):
+                    self.remember(message.id)
+                    return
                 if await self.handle_decision(message):
                     self.remember(message.id)
                     return
@@ -131,6 +136,20 @@ class ForumBot(discord.Client):
                 self.remember(message.id)
             except discord.HTTPException:
                 print('Discord 메시지 읽기·전송 실패. 채널 권한과 연결 상태를 확인해주세요.', flush=True)
+
+    async def handle_developer(self, message):
+        command, _, argument = message.content.strip().partition(' ')
+        if command != '!PR검증':
+            return False
+        number = argument.strip()
+        if not number.isascii() or not number.isdecimal() or not 1 <= len(number) <= 10 or int(number) < 1:
+            chunks = [f'사용법 · `{command} 42`']
+        else:
+            async with message.channel.typing():
+                chunks = await self.github.checks(int(number))
+        for chunk in chunks:
+            await message.channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+        return True
 
     async def handle_decision(self, message):
         command, *arguments = message.content.split(maxsplit=1)
@@ -213,7 +232,8 @@ def main():
         return 0
     try:
         assistant = GeminiAssistant(settings, evidence)
-        client = ForumBot(settings, assistant, DecisionStore(PROJECT_ROOT / 'workflows/discord/discord-decisions.sqlite3'))
+        decisions = DecisionStore(PROJECT_ROOT / 'workflows/discord/discord-decisions.sqlite3')
+        client = ForumBot(settings, assistant, decisions, GitHubProject(evidence.repository_url))
         client.run(settings.bot_token, log_handler=None)
     except KeyboardInterrupt:
         return 0
