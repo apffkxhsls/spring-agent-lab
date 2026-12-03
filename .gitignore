@@ -42,3 +42,5 @@ out/
 .env.*
 !.env.example
 !**/.env.example
+__pycache__/
+*.py[cod]
