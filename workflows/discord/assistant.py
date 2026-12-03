@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 
@@ -54,6 +55,7 @@ class AssistantError(Exception):
 class Evidence:
     commit: str
     sources: dict
+    repository_url: str | None = None
 
     @classmethod
     def load(cls, root):
@@ -63,7 +65,15 @@ class Evidence:
             ).stdout
         commit = git('rev-parse', 'HEAD').strip()
         sources = {path: git('show', f'{commit}:{path}') for path in SOURCE_PATHS}
-        return cls(commit, sources)
+        remote = subprocess.run(
+            ['git', 'remote', 'get-url', 'origin'], cwd=root, capture_output=True, encoding='utf-8',
+        ).stdout.strip()
+        github = re.fullmatch(
+            r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+            r'([\w-]+/[\w.-]+?)(?:\.git)?/?', remote, flags=re.ASCII,
+        )
+        repository_url = f'https://github.com/{github[1]}' if github else None
+        return cls(commit, sources, repository_url)
 
 
 def validate_reply(text, evidence):
@@ -101,18 +111,27 @@ def validate_reply(text, evidence):
 
 
 def render_reply(reply, evidence, secrets=()):
-    parts = [reply['answer']]
+    parts = ['## 답변\n' + reply['answer']]
     if reply['question']:
-        parts.append('확인할 내용\n' + reply['question'])
+        parts.append('### 확인할 내용\n' + reply['question'])
     if reply['kind'] == 'new_request':
-        parts.append('기능 요청 초안 (저장·승인 연결은 준비 중)\n' + reply['title'] + '\n' + reply['body'])
-    for citation in reply['citations']:
-        parts.append(f"근거 · {citation['path']}\n{citation['quote']}")
-    parts.append('기준 커밋 · ' + evidence.commit[:12])
+        parts.append('### 기능 요청 초안\n-# 저장·승인 연결은 준비 중\n'
+                     + f"**{reply['title']}**\n{reply['body']}")
+    if reply['citations']:
+        citations = []
+        for citation in reply['citations']:
+            quote = '\n'.join(f'> {line}' for line in citation['quote'].splitlines())
+            citations.append(f"`{citation['path']}`\n{quote}")
+        parts.append('### 근거\n' + '\n\n'.join(citations))
+    short_commit = evidence.commit[:12]
+    footer = f'-# 기준 커밋 · `{short_commit}`'
+    if evidence.repository_url:
+        footer = f'-# 기준 커밋 · [{short_commit}](<{evidence.repository_url}/commit/{evidence.commit}>)'
     text = '\n\n'.join(parts)
     for secret in secrets:
         if secret:
             text = text.replace(secret, '[비밀값 숨김]')
+            footer = footer.replace(secret, '[비밀값 숨김]')
     # Discord counts UTF-16 code units. Keep every chunk below its message limit.
     chunks, chunk, units = [], '', 0
     for character in text:
@@ -122,8 +141,10 @@ def render_reply(reply, evidence, secrets=()):
             chunk, units = '', 0
         chunk += character
         units += size
-    if chunk:
-        chunks.append(chunk)
+    if units + len(footer.encode('utf-16-le')) // 2 + 2 <= 1800:
+        chunks.append(chunk + '\n\n' + footer)
+    else:
+        chunks.extend((chunk, footer))
     return chunks
 
 

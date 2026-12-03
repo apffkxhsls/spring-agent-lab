@@ -100,6 +100,20 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(all(len(chunk.encode('utf-16-le')) // 2 <= 1800 for chunk in chunks))
         self.assertIn(EVIDENCE.commit[:12], ''.join(chunks))
 
+    def test_renderer_formats_reply_and_links_full_commit(self):
+        repository = 'https://github.com/example/project'
+        evidence = Evidence(EVIDENCE.commit, EVIDENCE.sources, repository)
+        reply = valid_reply('new_request')
+        reply.update(question='어떤 필드를 수정할까요?', title='게시글 수정', body='제목을 수정한다.')
+        chunk, = render_reply(reply, evidence)
+        self.assertIn('## 답변\n', chunk)
+        self.assertIn('### 확인할 내용\n', chunk)
+        self.assertIn('### 기능 요청 초안\n', chunk)
+        self.assertIn('**게시글 수정**', chunk)
+        self.assertIn('### 근거\n`spec.md`\n> 공백을 보존한다.', chunk)
+        self.assertTrue(chunk.endswith(f'[{evidence.commit[:12]}](<{repository}/commit/{evidence.commit}>)'))
+        self.assertIn(f'-# 기준 커밋 · `{evidence.commit[:12]}`', render_reply(reply, EVIDENCE)[0])
+
 
 class GeminiTests(unittest.IsolatedAsyncioTestCase):
     async def test_uses_selected_model_schema_and_bounded_retry(self):
