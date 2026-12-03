@@ -117,6 +117,17 @@ class EvidenceTests(unittest.TestCase):
 
 
 class GeminiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_review_response_does_not_require_model_generated_diff_quotes(self):
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=AsyncMock(
+            return_value=SimpleNamespace(text=json.dumps({
+                'answer': '경계값 테스트가 추가됐습니다.', 'question': '본문의 경계도 확인하세요.',
+            })))))
+        result = await GeminiAssistant(SETTINGS, EVIDENCE, client).ask('리뷰', review=True)
+        self.assertEqual('clarification', result['kind'])
+        self.assertEqual([], result['citations'])
+        config = client.models.generate_content.call_args.kwargs['config']
+        self.assertEqual(['answer', 'question'], config.response_json_schema['required'])
+
     async def test_uses_selected_model_schema_and_bounded_retry(self):
         client = SimpleNamespace(models=SimpleNamespace(generate_content=AsyncMock(
             return_value=SimpleNamespace(text=json.dumps(valid_reply())))))

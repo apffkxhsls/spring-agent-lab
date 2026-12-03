@@ -155,8 +155,14 @@ class GeminiAssistant:
         self.timeout = timeout
         self.client = client or genai.Client(api_key=settings.api_key).aio
 
-    async def ask(self, question, history=(), *, evidence=None, instruction=SYSTEM_INSTRUCTION):
+    async def ask(self, question, history=(), *, evidence=None, instruction=SYSTEM_INSTRUCTION,
+                  review=False):
         evidence = self.evidence if evidence is None else evidence
+        schema = REPLY_SCHEMA
+        if review:
+            fields = ('answer', 'question')
+            schema = {'type': 'object', 'properties': {key: REPLY_SCHEMA['properties'][key] for key in fields},
+                      'required': list(fields), 'additionalProperties': False}
         payload = json.dumps({
             'commit': evidence.commit,
             'sources': evidence.sources,
@@ -170,7 +176,7 @@ class GeminiAssistant:
                 config=types.GenerateContentConfig(
                     system_instruction=instruction,
                     response_mime_type='application/json',
-                    response_json_schema=REPLY_SCHEMA,
+                    response_json_schema=schema,
                     max_output_tokens=3000,
                     http_options=types.HttpOptions(
                         timeout=30000, retry_options=types.HttpRetryOptions(attempts=1),
@@ -193,7 +199,16 @@ class GeminiAssistant:
             if isinstance(code, int) and code in explanations:
                 raise AssistantError(f'Gemini 오류 {code}. {explanations[code]}') from None
             raise AssistantError('Gemini 호출에 실패했습니다. 모델 이름·사용 한도·연결 상태를 확인해주세요.') from None
-        return validate_reply(response.text, evidence)
+        if not review:
+            return validate_reply(response.text, evidence)
+        try:
+            reply = json.loads(response.text)
+            if not isinstance(reply, dict) or set(reply) != set(fields):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise AssistantError('AI 리뷰 응답 형식을 확인하지 못했습니다. 다시 질문해주세요.') from None
+        reply.update(kind='clarification', title='', body='', citations=[])
+        return validate_reply(json.dumps(reply), evidence)
 
     async def close(self):
         await self.client.aclose()
