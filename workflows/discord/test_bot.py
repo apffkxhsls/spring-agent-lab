@@ -259,6 +259,42 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             store.save(123, ' api ', '새 결정', '새 링크')
             self.assertEqual(('새 결정', '새 링크'), store.find(123, 'API'))
 
+    async def test_tracks_pending_question_until_decided_in_same_thread(self):
+        assistant = SimpleNamespace(ask=AsyncMock())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'decisions.sqlite3'
+            store = DecisionStore(path)
+            client = ForumBot(SETTINGS, assistant, store)
+            message = self.message()
+            message.jump_url = 'https://discord.com/channels/1/77/42'
+            permissions = message.channel.permissions_for.return_value
+
+            async def send(content):
+                message.id += 1
+                message.content = content
+                await client.on_message(message)
+                return message.channel.send.call_args.args[0]
+
+            permissions.manage_threads = False
+            self.assertIn('관리 권한', await send('!미결등록 권한 | 작성자만 수정하나요?'))
+            permissions.manage_threads = True
+            self.assertIn('저장했어요', await send('!미결등록 권한 | 작성자만 수정하나요?'))
+            self.assertIn('이미 기록', await send('!미결등록 권한 | 덮어쓰기'))
+            client = ForumBot(SETTINGS, assistant, DecisionStore(path))
+            self.assertIn('작성자만 수정하나요?', await send('!미결'))
+            message.channel.id = 88
+            self.assertIn('등록된 질문이 없어요', await send('!미결'))
+            await send('!결정 권한 | 다른 스레드의 결정')
+            message.channel.id = 77
+            self.assertIn('**미결 · 권한**', await send('!미결'))
+            await send('!결정 권한 | 작성자만 수정할 수 있어요.')
+            summary = await send('!미결')
+            self.assertIn('**확정 · 권한**', summary)
+            self.assertIn('작성자만 수정할 수 있어요.', summary)
+            self.assertIn(message.jump_url, summary)
+            self.assertNotIn('**미결 · 권한**', summary)
+        assistant.ask.assert_not_awaited()
+
     async def test_forum_starter_is_processed_and_duplicate_message_ignored(self):
         assistant = SimpleNamespace(ask=AsyncMock(return_value=valid_reply()),
                                     close=AsyncMock(), evidence=EVIDENCE)

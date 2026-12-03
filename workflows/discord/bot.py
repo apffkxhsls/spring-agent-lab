@@ -16,13 +16,33 @@ class ForumConfigurationError(Exception):
     pass
 
 
-DECISION_COMMANDS = ('!결정', '!결정조회')
+DECISION_COMMANDS = ('!결정', '!결정조회', '!미결등록', '!미결')
 DECISION_HEADING = '### 팀 결정\n'
+QUESTION_HEADING = '### 스레드 결정 현황'
 
 
 def is_decision_command(content):
     words = content.split(maxsplit=1)
     return bool(words and words[0] in DECISION_COMMANDS)
+
+
+def render_question_summary(rows):
+    if not rows:
+        yield f'{QUESTION_HEADING}\n등록된 질문이 없어요.'
+        return
+    page = QUESTION_HEADING
+    for label, question, decision, message_url in sorted(rows, key=lambda row: row[2] is not None):
+        status = '미결' if decision is None else '확정'
+        body = ' '.join((question if decision is None else decision).split())
+        preview = body[:160] + ('…' if len(body) > 160 else '')
+        entry = f'\n\n**{status} · {label}**\n{preview}'
+        if message_url:
+            entry += f' · [원본 결정](<{message_url}>)'
+        if len((page + entry).encode('utf-16-le')) // 2 > 1800:
+            yield page
+            page = QUESTION_HEADING
+        page += entry
+    yield page
 
 
 def accepts_message(message, forum_id):
@@ -91,7 +111,9 @@ class ForumBot(discord.Client):
                 async with message.channel.typing():
                     history = []
                     async for previous in message.channel.history(limit=8, before=message):
-                        if is_decision_command(previous.content) or previous.content.startswith(DECISION_HEADING):
+                        if is_decision_command(previous.content) or previous.content.startswith(
+                            (DECISION_HEADING, QUESTION_HEADING)
+                        ):
                             continue
                         if not previous.author.bot or previous.author.id == self.user.id:
                             history.append({
@@ -116,19 +138,33 @@ class ForumBot(discord.Client):
             return False
         argument = arguments[0].strip() if arguments else ''
         try:
-            if command == '!결정':
+            if command in ('!결정', '!미결등록'):
                 topic, separator, body = argument.partition('|')
                 topic, body = topic.strip(), body.strip()
                 if not message.channel.permissions_for(message.author).manage_threads:
-                    response = '결정을 저장하려면 이 스레드의 관리 권한이 필요해요.'
+                    response = '기록을 저장하려면 이 스레드의 관리 권한이 필요해요.'
                 elif not separator or not 1 <= len(topic) <= 80 or not 1 <= len(body) <= 800:
-                    response = '사용법 · `!결정 주제 | 결정 내용` (주제 1~80자, 내용 1~800자)'
+                    response = f'사용법 · `{command} 주제 | 내용` (주제 1~80자, 내용 1~800자)'
                 elif any(secret and secret in argument for secret in (self.settings.bot_token, self.settings.api_key)):
-                    response = '비밀값을 포함한 결정은 저장할 수 없어요.'
+                    response = '비밀값을 포함한 기록은 저장할 수 없어요.'
+                elif command == '!미결등록':
+                    added = await asyncio.to_thread(self.decisions.add_question, self.settings.forum_id,
+                                                    message.channel.id, topic, body)
+                    response = ('미결 질문을 저장했어요. `!미결`로 확인할 수 있어요.'
+                                if added else '이 스레드에 같은 주제가 이미 기록되어 있어요.')
                 else:
                     await asyncio.to_thread(self.decisions.save, self.settings.forum_id, topic,
-                                            body, message.jump_url)
+                                            body, message.jump_url, message.channel.id)
                     response = '팀 결정을 저장했어요. `!결정조회 주제`로 확인할 수 있어요.'
+            elif command == '!미결':
+                if argument:
+                    response = '사용법 · `!미결`'
+                else:
+                    rows = await asyncio.to_thread(self.decisions.questions, self.settings.forum_id,
+                                                   message.channel.id)
+                    for page in render_question_summary(rows):
+                        await message.channel.send(page, allowed_mentions=discord.AllowedMentions.none())
+                    return True
             elif not 1 <= len(argument) <= 80:
                 response = '사용법 · `!결정조회 주제` (1~80자)'
             else:
@@ -139,6 +175,7 @@ class ForumBot(discord.Client):
             response = '팀 결정 기록을 읽거나 저장하지 못했어요. 잠시 후 다시 시도해주세요.'
         await message.channel.send(response, allowed_mentions=discord.AllowedMentions.none())
         return True
+
 
     def remember(self, message_id):
         self.processed[message_id] = None
