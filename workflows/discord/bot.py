@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import sqlite3
 import sys
 from collections import OrderedDict
 from contextlib import asynccontextmanager
@@ -7,11 +8,21 @@ from contextlib import asynccontextmanager
 import discord
 
 from assistant import AssistantError, Evidence, GeminiAssistant, render_reply
+from decisions import DecisionStore
 from settings import PROJECT_ROOT, Settings
 
 
 class ForumConfigurationError(Exception):
     pass
+
+
+DECISION_COMMANDS = ('!결정', '!결정조회')
+DECISION_HEADING = '### 팀 결정\n'
+
+
+def is_decision_command(content):
+    words = content.split(maxsplit=1)
+    return bool(words and words[0] in DECISION_COMMANDS)
 
 
 def accepts_message(message, forum_id):
@@ -23,12 +34,13 @@ def accepts_message(message, forum_id):
 
 
 class ForumBot(discord.Client):
-    def __init__(self, settings, assistant):
+    def __init__(self, settings, assistant, decisions=None):
         intents = discord.Intents.default()
         intents.message_content = True
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.settings = settings
         self.assistant = assistant
+        self.decisions = decisions
         self.processed = OrderedDict()
         self.thread_locks = {}
 
@@ -73,9 +85,14 @@ class ForumBot(discord.Client):
                 self.remember(message.id)
                 return
             try:
+                if await self.handle_decision(message):
+                    self.remember(message.id)
+                    return
                 async with message.channel.typing():
                     history = []
                     async for previous in message.channel.history(limit=8, before=message):
+                        if is_decision_command(previous.content) or previous.content.startswith(DECISION_HEADING):
+                            continue
                         if not previous.author.bot or previous.author.id == self.user.id:
                             history.append({
                                 'role': 'assistant' if previous.author.bot else 'user',
@@ -92,6 +109,36 @@ class ForumBot(discord.Client):
                 self.remember(message.id)
             except discord.HTTPException:
                 print('Discord 메시지 읽기·전송 실패. 채널 권한과 연결 상태를 확인해주세요.', flush=True)
+
+    async def handle_decision(self, message):
+        command, *arguments = message.content.split(maxsplit=1)
+        if command not in DECISION_COMMANDS:
+            return False
+        argument = arguments[0].strip() if arguments else ''
+        try:
+            if command == '!결정':
+                topic, separator, body = argument.partition('|')
+                topic, body = topic.strip(), body.strip()
+                if not message.channel.permissions_for(message.author).manage_threads:
+                    response = '결정을 저장하려면 이 스레드의 관리 권한이 필요해요.'
+                elif not separator or not 1 <= len(topic) <= 80 or not 1 <= len(body) <= 800:
+                    response = '사용법 · `!결정 주제 | 결정 내용` (주제 1~80자, 내용 1~800자)'
+                elif any(secret and secret in argument for secret in (self.settings.bot_token, self.settings.api_key)):
+                    response = '비밀값을 포함한 결정은 저장할 수 없어요.'
+                else:
+                    await asyncio.to_thread(self.decisions.save, self.settings.forum_id, topic,
+                                            body, message.jump_url)
+                    response = '팀 결정을 저장했어요. `!결정조회 주제`로 확인할 수 있어요.'
+            elif not 1 <= len(argument) <= 80:
+                response = '사용법 · `!결정조회 주제` (1~80자)'
+            else:
+                decision = await asyncio.to_thread(self.decisions.find, self.settings.forum_id, argument)
+                response = (f'{DECISION_HEADING}{decision[0]}\n\n[원본 메시지](<{decision[1]}>)'
+                            if decision else '이 주제로 저장된 팀 결정이 없어요.')
+        except sqlite3.Error:
+            response = '팀 결정 기록을 읽거나 저장하지 못했어요. 잠시 후 다시 시도해주세요.'
+        await message.channel.send(response, allowed_mentions=discord.AllowedMentions.none())
+        return True
 
     def remember(self, message_id):
         self.processed[message_id] = None
@@ -129,7 +176,7 @@ def main():
         return 0
     try:
         assistant = GeminiAssistant(settings, evidence)
-        client = ForumBot(settings, assistant)
+        client = ForumBot(settings, assistant, DecisionStore(PROJECT_ROOT / 'workflows/discord/discord-decisions.sqlite3'))
         client.run(settings.bot_token, log_handler=None)
     except KeyboardInterrupt:
         return 0

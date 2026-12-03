@@ -38,6 +38,7 @@ out/
 
 ### Local AI tools and credentials ###
 .tools/
+/workflows/discord/discord-decisions.sqlite3*
 .env
 .env.*
 !.env.example

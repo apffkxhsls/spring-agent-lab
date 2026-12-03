@@ -10,6 +10,7 @@ import discord
 
 from assistant import AssistantError, Evidence, GeminiAssistant, render_reply, validate_reply
 from bot import ForumBot, accepts_message
+from decisions import DecisionStore
 from settings import PROJECT_ROOT, Settings
 from models import list_models
 
@@ -209,6 +210,54 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         message = self.message()
         await client.on_message(message)
         self.assertEqual('다시 질문해주세요.', message.channel.send.call_args.args[0])
+
+    async def test_saves_with_permission_and_reads_from_another_thread_after_restart(self):
+        assistant = SimpleNamespace(ask=AsyncMock())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'decisions.sqlite3'
+            store = DecisionStore(path)
+            client = ForumBot(SETTINGS, assistant, store)
+            message = self.message()
+            message.content = '!결정 수정 API | 대상이 없으면 404로 응답한다.'
+            message.jump_url = 'https://discord.com/channels/1/77/42'
+            message.channel.permissions_for.return_value.manage_threads = True
+            await client.on_message(message)
+            self.assertIn('저장했어요', message.channel.send.call_args.args[0])
+            self.assertIsNone(store.find(999, '수정 API'))
+
+            client = ForumBot(SETTINGS, assistant, DecisionStore(path))
+            query = self.message()
+            query.channel.id = 88
+            query.content = '!결정조회 수정 api'
+            await client.on_message(query)
+            response = query.channel.send.call_args.args[0]
+            self.assertIn('대상이 없으면 404로 응답한다.', response)
+            self.assertIn(message.jump_url, response)
+        assistant.ask.assert_not_awaited()
+
+    async def test_rejects_unprivileged_save_and_reports_missing_decision(self):
+        assistant = SimpleNamespace(ask=AsyncMock())
+        with tempfile.TemporaryDirectory() as directory:
+            store = DecisionStore(Path(directory) / 'decisions.sqlite3')
+            client = ForumBot(SETTINGS, assistant, store)
+            message = self.message()
+            message.content = '!결정 수정 | 아무 결정'
+            message.channel.permissions_for.return_value.manage_threads = False
+            await client.on_message(message)
+            self.assertIn('관리 권한', message.channel.send.call_args.args[0])
+            self.assertIsNone(store.find(123, '수정'))
+            message.id += 1
+            message.content = '!결정조회 수정'
+            await client.on_message(message)
+            self.assertIn('없어요', message.channel.send.call_args.args[0])
+        assistant.ask.assert_not_awaited()
+
+    def test_saving_same_topic_updates_body_and_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DecisionStore(Path(directory) / 'decisions.sqlite3')
+            store.save(123, 'API', '이전 결정', '이전 링크')
+            store.save(123, ' api ', '새 결정', '새 링크')
+            self.assertEqual(('새 결정', '새 링크'), store.find(123, 'API'))
 
     async def test_forum_starter_is_processed_and_duplicate_message_ignored(self):
         assistant = SimpleNamespace(ask=AsyncMock(return_value=valid_reply()),
