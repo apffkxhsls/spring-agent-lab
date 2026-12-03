@@ -59,6 +59,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/openspec.ps1 --v
 .\scripts\openspec.ps1 validate add-discord-feature-intake --strict --no-interactive
 ```
 
+현재 제안은 [Discord 기능 요청 연동](../openspec/changes/add-discord-feature-intake/proposal.md)이다.
+[기능 명세](../openspec/changes/add-discord-feature-intake/specs/discord-request-intake/spec.md),
+[승인·인계 명세](../openspec/changes/add-discord-feature-intake/specs/approved-issue-handoff/spec.md),
+[설계](../openspec/changes/add-discord-feature-intake/design.md),
+[구현 작업 목록](../openspec/changes/add-discord-feature-intake/tasks.md)을 함께 확인한다.
+계획 산출물은 모두 작성했고 엄격 검증을 통과했다. 구현 체크리스트는 미완료 상태다.
+
 ## Gemini 및 Discord 준비
 
 Gemini API 키와 Discord 봇 토큰은 채팅이나 Git에 붙여넣지 않는다.
