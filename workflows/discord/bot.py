@@ -20,11 +20,12 @@ class ForumConfigurationError(Exception):
 DECISION_COMMANDS = ('!결정', '!결정조회', '!미결등록', '!미결')
 DECISION_HEADING = '### 팀 결정\n'
 QUESTION_HEADING = '### 스레드 결정 현황'
+DEVELOPER_COMMANDS = ('!PR검증', '!PR리뷰')
 
 
-def is_decision_command(content):
+def is_workflow_command(content):
     words = content.split(maxsplit=1)
-    return bool(words and words[0] in DECISION_COMMANDS)
+    return bool(words and words[0] in DECISION_COMMANDS + DEVELOPER_COMMANDS)
 
 
 def render_question_summary(rows):
@@ -116,8 +117,8 @@ class ForumBot(discord.Client):
                 async with message.channel.typing():
                     history = []
                     async for previous in message.channel.history(limit=8, before=message):
-                        if is_decision_command(previous.content) or previous.content.startswith(
-                            (DECISION_HEADING, QUESTION_HEADING)
+                        if is_workflow_command(previous.content) or previous.content.startswith(
+                            (DECISION_HEADING, QUESTION_HEADING, '## PR #')
                         ):
                             continue
                         if not previous.author.bot or previous.author.id == self.user.id:
@@ -138,15 +139,19 @@ class ForumBot(discord.Client):
                 print('Discord 메시지 읽기·전송 실패. 채널 권한과 연결 상태를 확인해주세요.', flush=True)
 
     async def handle_developer(self, message):
-        command, _, argument = message.content.strip().partition(' ')
-        if command != '!PR검증':
+        command, *arguments = message.content.split(maxsplit=1)
+        if command not in DEVELOPER_COMMANDS:
             return False
-        number = argument.strip()
+        number = arguments[0].strip() if arguments else ''
         if not number.isascii() or not number.isdecimal() or not 1 <= len(number) <= 10 or int(number) < 1:
             chunks = [f'사용법 · `{command} 42`']
         else:
             async with message.channel.typing():
-                chunks = await self.github.checks(int(number))
+                if command == '!PR검증':
+                    chunks = await self.github.checks(int(number))
+                else:
+                    chunks = await self.github.review(int(number), self.assistant,
+                                                      (self.settings.bot_token, self.settings.api_key))
         for chunk in chunks:
             await message.channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())
         return True

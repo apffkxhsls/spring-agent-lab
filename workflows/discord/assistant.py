@@ -155,10 +155,11 @@ class GeminiAssistant:
         self.timeout = timeout
         self.client = client or genai.Client(api_key=settings.api_key).aio
 
-    async def ask(self, question, history=()):
+    async def ask(self, question, history=(), *, evidence=None, instruction=SYSTEM_INSTRUCTION):
+        evidence = self.evidence if evidence is None else evidence
         payload = json.dumps({
-            'commit': self.evidence.commit,
-            'sources': self.evidence.sources,
+            'commit': evidence.commit,
+            'sources': evidence.sources,
             'history': list(history)[-8:],
             'question': question,
         }, ensure_ascii=False)
@@ -167,7 +168,7 @@ class GeminiAssistant:
                 model=self.model,
                 contents=payload,
                 config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
+                    system_instruction=instruction,
                     response_mime_type='application/json',
                     response_json_schema=REPLY_SCHEMA,
                     max_output_tokens=3000,
@@ -192,7 +193,7 @@ class GeminiAssistant:
             if isinstance(code, int) and code in explanations:
                 raise AssistantError(f'Gemini 오류 {code}. {explanations[code]}') from None
             raise AssistantError('Gemini 호출에 실패했습니다. 모델 이름·사용 한도·연결 상태를 확인해주세요.') from None
-        return validate_reply(response.text, self.evidence)
+        return validate_reply(response.text, evidence)
 
     async def close(self):
         await self.client.aclose()
