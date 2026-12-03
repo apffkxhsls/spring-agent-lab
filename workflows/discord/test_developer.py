@@ -2,8 +2,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from assistant import AssistantError
-from developer import GitHubProject
+from assistant import AssistantError, Evidence
+from developer import GitHubProject, api_example
+from settings import PROJECT_ROOT
 
 
 class GitHubProjectTests(unittest.IsolatedAsyncioTestCase):
@@ -57,3 +58,13 @@ class GitHubProjectTests(unittest.IsolatedAsyncioTestCase):
         ])
         with self.assertRaisesRegex(AssistantError, '업데이트'):
             github.review_evidence(42)
+
+    def test_api_examples_match_committed_create_post_spec(self):
+        evidence = Evidence.load(PROJECT_ROOT)
+        result, = api_example('게시글 생성', evidence)
+        for expected in ('POST /api/v1/posts', '"title"', '"content"', 'HTTP 201', '"id"',
+                         'HTTP 400', '"message"', evidence.commit[:12]):
+            self.assertIn(expected, result)
+        self.assertIn('등록된 API 예시', api_example('게시글 수정', evidence)[0])
+        with self.assertRaises(AssistantError):
+            api_example('게시글 생성', Evidence(evidence.commit, {}))

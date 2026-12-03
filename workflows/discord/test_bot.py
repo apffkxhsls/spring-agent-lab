@@ -211,6 +211,26 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         await client.on_message(message)
         self.assertEqual('다시 질문해주세요.', message.channel.send.call_args.args[0])
 
+    async def test_routes_developer_commands_inside_forum(self):
+        assistant = SimpleNamespace(ask=AsyncMock(), evidence=EVIDENCE)
+        github = SimpleNamespace(checks=AsyncMock(return_value=['검사 결과']),
+                                 review=AsyncMock(return_value=['리뷰 결과']))
+        client = ForumBot(SETTINGS, assistant, github=github)
+        for index, (command, response) in enumerate((
+            ('!PR검증 42', '검사 결과'),
+            ('!PR리뷰 42', '리뷰 결과'),
+            ('!API예시 미등록', '등록된 API 예시'),
+            ('!PR검증 invalid', '사용법'),
+        )):
+            message = self.message()
+            message.id, message.content = index, command
+            message.channel.typing = MagicMock(return_value=AsyncMock())
+            await client.on_message(message)
+            self.assertIn(response, message.channel.send.call_args.args[0])
+        github.checks.assert_awaited_once_with(42)
+        github.review.assert_awaited_once_with(42, assistant, (SETTINGS.bot_token, SETTINGS.api_key))
+        assistant.ask.assert_not_awaited()
+
     async def test_saves_with_permission_and_reads_from_another_thread_after_restart(self):
         assistant = SimpleNamespace(ask=AsyncMock())
         with tempfile.TemporaryDirectory() as directory:

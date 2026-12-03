@@ -9,7 +9,7 @@ import discord
 
 from assistant import AssistantError, Evidence, GeminiAssistant, render_reply
 from decisions import DecisionStore
-from developer import GitHubProject
+from developer import GitHubProject, api_example
 from settings import PROJECT_ROOT, Settings
 
 
@@ -20,7 +20,7 @@ class ForumConfigurationError(Exception):
 DECISION_COMMANDS = ('!결정', '!결정조회', '!미결등록', '!미결')
 DECISION_HEADING = '### 팀 결정\n'
 QUESTION_HEADING = '### 스레드 결정 현황'
-DEVELOPER_COMMANDS = ('!PR검증', '!PR리뷰')
+DEVELOPER_COMMANDS = ('!PR검증', '!PR리뷰', '!API예시')
 
 
 def is_workflow_command(content):
@@ -118,7 +118,7 @@ class ForumBot(discord.Client):
                     history = []
                     async for previous in message.channel.history(limit=8, before=message):
                         if is_workflow_command(previous.content) or previous.content.startswith(
-                            (DECISION_HEADING, QUESTION_HEADING, '## PR #')
+                            (DECISION_HEADING, QUESTION_HEADING, '## PR #', '## API 예시')
                         ):
                             continue
                         if not previous.author.bot or previous.author.id == self.user.id:
@@ -142,15 +142,18 @@ class ForumBot(discord.Client):
         command, *arguments = message.content.split(maxsplit=1)
         if command not in DEVELOPER_COMMANDS:
             return False
-        number = arguments[0].strip() if arguments else ''
-        if not number.isascii() or not number.isdecimal() or not 1 <= len(number) <= 10 or int(number) < 1:
+        argument = arguments[0].strip() if arguments else ''
+        if command == '!API예시':
+            chunks = api_example(argument, self.assistant.evidence)
+        elif (not argument.isascii() or not argument.isdecimal()
+              or not 1 <= len(argument) <= 10 or int(argument) < 1):
             chunks = [f'사용법 · `{command} 42`']
         else:
             async with message.channel.typing():
                 if command == '!PR검증':
-                    chunks = await self.github.checks(int(number))
+                    chunks = await self.github.checks(int(argument))
                 else:
-                    chunks = await self.github.review(int(number), self.assistant,
+                    chunks = await self.github.review(int(argument), self.assistant,
                                                       (self.settings.bot_token, self.settings.api_key))
         for chunk in chunks:
             await message.channel.send(chunk, allowed_mentions=discord.AllowedMentions.none())

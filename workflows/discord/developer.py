@@ -16,6 +16,37 @@ kind는 clarification, question은 구체적인 다음 확인 사항, answer는 
 title과 body는 빈 문자열로 반환한다.'''
 
 REVIEW_PATHS = ('src/main/java/', 'src/test/java/', 'docs/features/')
+CREATE_POST_SPEC = 'docs/features/create-post.md'
+
+
+def api_example(topic, evidence):
+    if topic not in ('게시글 생성', 'POST /api/v1/posts'):
+        return ['등록된 API 예시는 `!API예시 게시글 생성`으로 볼 수 있어요.']
+    spec = evidence.sources.get(CREATE_POST_SPEC, '')
+    example = re.search(
+        r'^## API\s*\n\s*(POST /api/v1/posts)\s*\n\s*요청 예시:\s*\n\s*'
+        r'(\{[^}]+\})\s*\n\s*성공:\s*\n- HTTP (\d{3})\s*\n- 응답 본문: (\{[^}]+\})'
+        r'\s*\n\s*입력 오류:\s*\n- HTTP (\d{3})[^#]*?- 응답 형식: (\{[^}]+\})',
+        spec, re.MULTILINE,
+    )
+    if not example:
+        raise AssistantError('기준 커밋의 게시글 생성 명세에서 요청과 응답 예시를 확인하지 못했어요.')
+    method, request, success, result, failure, error = example.groups()
+    try:
+        examples = [json.dumps(json.loads(value), ensure_ascii=False, indent=2)
+                    for value in (request, result, error)]
+    except ValueError:
+        raise AssistantError('게시글 생성 명세의 JSON 예시를 읽지 못했어요.') from None
+    source = f'`{CREATE_POST_SPEC}`'
+    if evidence.repository_url:
+        source = f'[게시글 생성 명세](<{evidence.repository_url}/blob/{evidence.commit}/{CREATE_POST_SPEC}>)'
+    return ['\n'.join([
+        '## API 예시', f'`{method}` · `Content-Type: application/json`',
+        f'**요청**\n```json\n{examples[0]}\n```',
+        f'**성공 · HTTP {success}**\n```json\n{examples[1]}\n```',
+        f'**입력 오류 · HTTP {failure}**\n```json\n{examples[2]}\n```',
+        f'-# 근거 · {source} · 기준 커밋 `{evidence.commit[:12]}`',
+    ])]
 
 
 class GitHubProject:
