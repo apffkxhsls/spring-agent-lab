@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import worker, { commands, execute, message } from './worker.mjs'
+import { createPoll, handleBallot } from './polls.mjs'
 
 function database() {
   const db = new DatabaseSync(':memory:')
@@ -49,7 +50,43 @@ test('Discord 서명 검증과 PING', async () => {
   const post = content => worker.fetch(new Request('https://example.com', { method: 'POST', headers, body: content }), env)
   assert.deepEqual(await (await post(body)).json(), { type: 1 })
   assert.equal((await post(body + ' ')).status, 401)
-  assert.equal(commands.length, 9)
+  assert.equal(commands.length, 10)
+})
+
+test('투표 변경, 동점, 관리자 확정, 미결 전환과 결정 출처', async () => {
+  const env = { DB: database() }
+  const start = event('투표', { 주제: '로그인', 선택지: '카카오 | 이메일' })
+  assert.match((await createPoll({ ...start, member: { permissions: '0' } }, env.DB)).data.content, /권한/)
+  const duplicate = event('투표', { 주제: '로그인', 선택지: '이메일 | 이메일' })
+  assert.match((await createPoll(duplicate, env.DB)).data.content, /서로 다른/)
+  await execute(event('미결등록', { 주제: '로그인', 질문: '어떤 방식?' }), env, {})
+  const poll = await createPoll(start, env.DB)
+  const buttons = poll.data.components[0].components
+  let sequence = 100
+  function click(index, user, permissions = '0', channel = '2') {
+    return handleBallot({ ...start, channel_id: channel, id: String(sequence++),
+      member: { user: { id: user }, permissions }, message: { id: '555' },
+      data: { custom_id: buttons[index].custom_id } }, env.DB)
+  }
+  assert.match((await click(2, 'admin', '8')).data.content, /표가 없/)
+  assert.match((await click(0, 'a', '0', '9')).data.content, /찾지 못/)
+  await click(0, 'a')
+  await click(0, 'a')
+  await click(1, 'b')
+  assert.match((await click(2, 'admin', '8')).data.content, /공동/)
+  await click(0, 'b')
+  assert.match((await click(2, 'b')).data.content, /권한/)
+  const result = await click(2, 'admin', '8')
+  assert.equal(result.type, 7)
+  assert.deepEqual(result.data.components, [])
+  assert.match(result.data.embeds[0].description, /카카오 · 2표/)
+  assert.match((await click(1, 'a')).data.content, /이미 확정/)
+  const read = event('결정조회', { 주제: '로그인' })
+  assert.match(await execute(read, env, {}), /카카오.*\n.*channels\/1\/2\/555/)
+  assert.match(await execute(event('미결'), env, {}), /확정 · 로그인/)
+  await execute({ ...event('결정', { 주제: '로그인', 내용: '직접 변경' }), id: '999' }, env, {})
+  await click(2, 'admin', '8')
+  assert.match(await execute(read, env, {}), /직접 변경/)
 })
 
 test('도움말과 대화별 자연어 결정 검색', async () => {

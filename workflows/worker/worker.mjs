@@ -1,5 +1,8 @@
+import { createPoll, handleBallot } from './polls.mjs'
+
 const definitions = {
   도움말: ['스펙이 명령과 사용 예시를 봅니다'],
+  투표: ['선택지 2~4개를 | 로 구분해주세요', '주제', '선택지'],
   결정: ['팀 결정을 기록합니다', '주제', '내용'],
   결정조회: ['주제나 질문으로 현재 대화의 결정을 찾습니다', '주제'],
   미결등록: ['논의할 질문을 기록합니다', '주제', '질문'],
@@ -48,7 +51,7 @@ async function records(event, db, name, args) {
     const matches = results.filter(row => row.relevance > 0 && row.relevance === results[0].relevance)
     if (!matches.length) return '이 대화에 일치하는 결정이 없어요. 주제의 핵심 단어로 다시 찾아보세요.'
     return matches.map(row => '**' + row.topic + '**\n' + row.decision +
-      '\n[결정 채널](<' + row.source + '>)').join('\n\n')
+      '\n[결정 출처](<' + row.source + '>)').join('\n\n')
   }
   if (name === '미결') {
     const { results } = await db.prepare(
@@ -124,6 +127,7 @@ export async function execute(event, env, project) {
   if (definitions[name].slice(1).some(field => !args[field])) return '필수 항목을 입력해주세요.'
   if (name === '도움말') return [
     '**팀 결정**',
+    '`/투표` 선택지를 | 로 나누세요. 관리자가 결과를 확정하면 최다 득표 항목이 팀 결정에 저장돼요.',
     '`/결정` 주제와 합의한 내용을 저장해요.',
     '`/결정조회` “우리 로그인 방식 뭐로 결정했더라?”처럼 물어보세요.',
     '`/미결등록` 질문을 남기고 `/미결`로 이 대화의 진행 상황을 확인하세요.',
@@ -187,9 +191,17 @@ export default {
     const event = JSON.parse(body)
     if (event.type === 1) return Response.json({ type: 1 })
     const project = JSON.parse(env.PROJECTS || '{}')[event.guild_id]
-    if (event.type !== 2 || !project || !project.channels.includes(event.channel_id) &&
+    if (![2, 3].includes(event.type) || !project || !project.channels.includes(event.channel_id) &&
         !project.channels.includes(event.channel?.parent_id)) {
       return Response.json({ type: 4, data: { ...message('등록된 프로젝트 채널에서 사용해주세요.'), flags: 64 } })
+    }
+    if (event.type === 3 || event.data.name === '투표') {
+      try {
+        const handler = event.type === 3 ? handleBallot : createPoll
+        return Response.json(await handler(event, env.DB))
+      } catch {
+        return Response.json({ type: 4, data: { content: '투표를 처리하지 못했어요. 다시 시도해주세요.', flags: 64 } })
+      }
     }
     ctx.waitUntil((async () => {
       let content
