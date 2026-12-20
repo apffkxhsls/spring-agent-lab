@@ -1,5 +1,13 @@
 ## ADDED Requirements
 
+### Requirement: 서버리스 Discord 명령
+Worker는 Discord 서명을 검증하고 등록된 서버와 채널에서만 슬래시 명령을 처리해야 한다(SHALL).
+결정과 질문을 서버 및 대화별로 D1에 저장하고 GitHub 미연결 프로젝트에서도 사용할 수 있어야 한다(SHALL).
+
+#### Scenario: 팀별 결정 분리
+- **WHEN** 서로 다른 서버에서 같은 주제를 조회한다
+- **THEN** 각 서버와 현재 대화에서 확정한 내용만 표시한다
+
 ### Requirement: PR 검사 결과 조회
 봇은 지정 포럼에서 `!PR검증 번호`를 받으면 프로젝트의 공개 GitHub PR 최신 커밋의 실제 체크 상태와 검사 페이지 링크를 보여줘야 한다(SHALL).
 
