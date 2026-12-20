@@ -38,6 +38,7 @@ out/
 
 ### Local AI tools and credentials ###
 .tools/
+.wrangler/
 /workflows/discord/discord-decisions.sqlite3*
 .env
 .env.*

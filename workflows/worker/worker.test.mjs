@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
-import worker, { commands, execute } from './worker.mjs'
+import worker, { commands, execute, message } from './worker.mjs'
 
 function database() {
   const db = new DatabaseSync(':memory:')
@@ -49,7 +49,35 @@ test('Discord 서명 검증과 PING', async () => {
   const post = content => worker.fetch(new Request('https://example.com', { method: 'POST', headers, body: content }), env)
   assert.deepEqual(await (await post(body)).json(), { type: 1 })
   assert.equal((await post(body + ' ')).status, 401)
-  assert.equal(commands.length, 8)
+  assert.equal(commands.length, 9)
+})
+
+test('도움말과 대화별 자연어 결정 검색', async () => {
+  const env = { DB: database() }
+  const help = await execute(event('도움말'), env, {})
+  for (const { name } of commands.slice(1)) assert.ok(help.includes('/' + name))
+  assert.equal(message(help, '도움말').embeds[0].title, '스펙이 사용법')
+  await execute(event('결정', { 주제: '로그인 방식', 내용: '카카오만 허용' }), env, {})
+  const query = event('결정조회', { 주제: '우리 로그인 방식은 뭐로 결정했더라?' })
+  assert.match(await execute(query, env, {}), /카카오만 허용/)
+  assert.match(await execute({ ...query, channel_id: '9' }, env, {}), /없어요/)
+})
+
+test('Notion 페이지별 키를 쓰고 문서 내용만 Gemini에 전달한다', async t => {
+  const id = 'a'.repeat(32)
+  const env = { GEMINI_MODEL: 'test', GEMINI_API_KEY: 'key', ['NOTION_TOKEN_' + id]: 'private-token' }
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    if (url.startsWith('https://api.notion.com/')) {
+      assert.equal(request.headers.Authorization, 'Bearer private-token')
+      return Response.json({ results: [{ type: 'paragraph', paragraph: { rich_text: [{ plain_text: '카카오 로그인' }] } }] })
+    }
+    assert.match(request.body, /카카오 로그인/)
+    assert.doesNotMatch(request.body, /private-token/)
+    return Response.json({ candidates: [{ content: { parts: [{ text: '카카오예요' }] } }] })
+  })
+  const query = event('질문', { 내용: '로그인 방식은?' })
+  assert.match(await execute(query, env, { notionPage: id }), /카카오예요/)
+  assert.match(await execute(query, env, { notionPage: 'b'.repeat(32) }), /권한/)
 })
 
 test('공개 PR 검사, 리뷰, 명세 질문과 API 조회', async t => {

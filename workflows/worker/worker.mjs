@@ -1,6 +1,7 @@
 const definitions = {
+  도움말: ['스펙이 명령과 사용 예시를 봅니다'],
   결정: ['팀 결정을 기록합니다', '주제', '내용'],
-  결정조회: ['팀 결정을 찾습니다', '주제'],
+  결정조회: ['주제나 질문으로 현재 대화의 결정을 찾습니다', '주제'],
   미결등록: ['논의할 질문을 기록합니다', '주제', '질문'],
   미결: ['현재 대화의 질문과 확정 내용을 봅니다'],
   질문: ['프로젝트 명세를 바탕으로 질문합니다', '내용'],
@@ -34,10 +35,20 @@ async function records(event, db, name, args) {
   const { guild_id: guild, channel_id: channel } = event
   const topic = args.주제?.toLowerCase()
   if (name === '결정조회') {
-    const row = await db.prepare(
-      'SELECT decision, source FROM topics WHERE guild=? AND channel=? AND topic=? AND decision IS NOT NULL'
-    ).bind(guild, channel, topic).first()
-    return row ? '### 팀 결정\n' + row.decision + '\n[결정 채널](<' + row.source + '>)' : '이 대화에 저장된 결정이 없어요.'
+    const words = topic.match(/[\p{L}\p{N}]+/gu) || []
+    const terms = [...new Set(words.map(word => word.replace(/(으로|에서|은|는|을|를|이|가|도)$/, ''))
+      .filter(word => word.length > 1 && !['우리', '어떻게', '뭐로', '결정', '결정했어', '결정했더라'].includes(word)))].slice(0, 8)
+    const scores = terms.map(() => 'CASE WHEN instr(topic, ?) > 0 THEN 1 ELSE 0 END')
+    const score = scores.length ? scores.join(' + ') : '0'
+    const { results } = await db.prepare(`
+      SELECT topic, decision, source, CASE WHEN topic=? THEN 100 ELSE ${score} END AS relevance
+      FROM topics WHERE guild=? AND channel=? AND decision IS NOT NULL
+      ORDER BY relevance DESC, version DESC LIMIT 3
+    `).bind(topic, ...terms, guild, channel).all()
+    const matches = results.filter(row => row.relevance > 0 && row.relevance === results[0].relevance)
+    if (!matches.length) return '이 대화에 일치하는 결정이 없어요. 주제의 핵심 단어로 다시 찾아보세요.'
+    return matches.map(row => '**' + row.topic + '**\n' + row.decision +
+      '\n[결정 채널](<' + row.source + '>)').join('\n\n')
   }
   if (name === '미결') {
     const { results } = await db.prepare(
@@ -89,12 +100,41 @@ async function gemini(env, prompt, data) {
   return (await response.json()).candidates?.[0]?.content?.parts?.[0]?.text || '답변을 생성하지 못했어요.'
 }
 
+async function notionAnswer(env, project, question) {
+  const id = project.notionPage.replaceAll('-', '')
+  const token = env['NOTION_TOKEN_' + id]
+  if (!/^[a-f0-9]{32}$/i.test(id) || !token) return '관리자가 Notion 페이지와 읽기 권한을 설정해야 해요.'
+  const response = await fetch('https://api.notion.com/v1/blocks/' + id + '/children?page_size=100', {
+    headers: { Authorization: 'Bearer ' + token, 'Notion-Version': '2025-09-03' },
+    signal: AbortSignal.timeout(7000)
+  })
+  if (!response.ok) return 'Notion 문서를 읽지 못했어요. 페이지 연결을 확인해주세요. (HTTP ' + response.status + ')'
+  const page = await response.json()
+  const text = page.results.map(block => block[block.type]?.rich_text?.map(item => item.plain_text).join(''))
+    .filter(Boolean).join('\n').slice(0, 12000)
+  if (!text.trim()) return '기획서 본문에서 읽을 수 있는 텍스트를 찾지 못했어요.'
+  const answer = await gemini(env, '기획서에 명시된 사실만 답하고 모르는 내용은 확인이 필요하다고 알려주세요.', { text, question })
+  return '[Notion 기획서](<https://www.notion.so/' + id + '>) · 상위 블록 최대 100개 기준\n\n' + answer
+}
+
 export async function execute(event, env, project) {
   const { name, options = [] } = event.data
   if (!Object.hasOwn(definitions, name)) return '등록되지 않은 명령이에요.'
   const args = Object.fromEntries(options.map(option => [option.name, option.value.trim()]))
   if (definitions[name].slice(1).some(field => !args[field])) return '필수 항목을 입력해주세요.'
+  if (name === '도움말') return [
+    '**팀 결정**',
+    '`/결정` 주제와 합의한 내용을 저장해요.',
+    '`/결정조회` “우리 로그인 방식 뭐로 결정했더라?”처럼 물어보세요.',
+    '`/미결등록` 질문을 남기고 `/미결`로 이 대화의 진행 상황을 확인하세요.',
+    '등록과 확정에는 스레드 관리 권한이 필요해요.',
+    '**기획과 개발**',
+    '`/질문` 연결된 기획서에서 답을 찾아요.',
+    '`/api예시` 기능 이름으로 요청과 응답을 확인해요.',
+    '`/pr검증` 검사 상태와 `/pr리뷰` AI 의견은 PR 번호로 조회해요.'
+  ].join('\n')
   if (['결정', '결정조회', '미결등록', '미결'].includes(name)) return records(event, env.DB, name, args)
+  if (name === '질문' && project.notionPage) return notionAnswer(env, project, args.내용)
   const repo = project.repo
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return '이 프로젝트에 공개 GitHub 저장소를 연결해주세요.'
   if (name.startsWith('pr')) {
@@ -131,8 +171,12 @@ export async function execute(event, env, project) {
   return source + await gemini(env, '제공한 명세로 질문에 답하고 근거가 부족하면 확인이 필요하다고 알려주세요.', { spec, question: args.내용 })
 }
 
-function message(content) {
-  return { content: content.length > 1900 ? content.slice(0, 1890) + '…' : content, allowed_mentions: { parse: [] } }
+export function message(content, command) {
+  const titles = { 도움말: '스펙이 사용법', 결정: '팀 결정', 결정조회: '결정 검색', 미결: '논의 현황',
+    미결등록: '미결 질문', 질문: '기획서 답변', pr검증: 'PR 검사', pr리뷰: 'AI 코드 리뷰', api예시: 'API 예시' }
+  const description = content.length > 4000 ? content.slice(0, 3990) + '…' : content
+  return { embeds: [{ title: titles[command] || '스펙이', description, color: 0x5865f2 }],
+    allowed_mentions: { parse: [] } }
 }
 
 export default {
@@ -142,7 +186,7 @@ export default {
     if (!await verified(request, body, env.DISCORD_PUBLIC_KEY)) return new Response('Unauthorized', { status: 401 })
     const event = JSON.parse(body)
     if (event.type === 1) return Response.json({ type: 1 })
-    const project = JSON.parse(env.PROJECTS)[event.guild_id]
+    const project = JSON.parse(env.PROJECTS || '{}')[event.guild_id]
     if (event.type !== 2 || !project || !project.channels.includes(event.channel_id) &&
         !project.channels.includes(event.channel?.parent_id)) {
       return Response.json({ type: 4, data: { ...message('등록된 프로젝트 채널에서 사용해주세요.'), flags: 64 } })
@@ -156,7 +200,7 @@ export default {
       }
       const url = 'https://discord.com/api/v10/webhooks/' + event.application_id + '/' + event.token + '/messages/@original'
       const response = await fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(message(content)) })
+        body: JSON.stringify(message(content, event.data.name)) })
       if (!response.ok) console.error('Discord 응답 실패', response.status)
     })())
     return Response.json({ type: 5 })
