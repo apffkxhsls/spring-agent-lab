@@ -1,4 +1,5 @@
 import { createPoll, handleBallot } from './polls.mjs'
+import { apiExample } from './api.mjs'
 
 const definitions = {
   도움말: ['스펙이 명령과 사용 예시를 봅니다'],
@@ -79,12 +80,14 @@ async function records(event, db, name, args) {
   return '### 팀 결정 · ' + args.주제 + '\n' + args.내용
 }
 
-async function github(repo, path) {
+async function requestGithub(repo, path, token) {
   const response = await fetch('https://api.github.com/repos/' + repo + '/' + path, {
-    headers: { 'User-Agent': 'spec-i', Accept: 'application/vnd.github+json' },
+    headers: { 'User-Agent': 'spec-i', Accept: 'application/vnd.github+json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    redirect: 'error', cache: 'no-store',
     signal: AbortSignal.timeout(7000)
   })
-  if (!response.ok) throw new Error('GitHub')
+  if (!response.ok) throw new Error('GitHub ' + response.status)
   return response.json()
 }
 
@@ -134,13 +137,21 @@ export async function execute(event, env, project) {
     '등록과 확정에는 스레드 관리 권한이 필요해요.',
     '**기획과 개발**',
     '`/질문` 연결된 기획서에서 답을 찾아요.',
-    '`/api예시` 기능 이름으로 요청과 응답을 확인해요.',
+    '`/api예시` 기능명이나 경로로 검색해요. 전체 후보는 목록을 입력하세요.',
     '`/pr검증` 검사 상태와 `/pr리뷰` AI 의견은 PR 번호로 조회해요.'
   ].join('\n')
   if (['결정', '결정조회', '미결등록', '미결'].includes(name)) return records(event, env.DB, name, args)
   if (name === '질문' && project.notionPage) return notionAnswer(env, project, args.내용)
   const repo = project.repo
-  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return '이 프로젝트에 공개 GitHub 저장소를 연결해주세요.'
+  if (project.private && ['pr리뷰', '질문'].includes(name)) return '비공개 저장소는 AI에 전달하지 않아요.'
+  const github = async (repo, path) => {
+    if (!/^[\w-]+\/[\w.-]+$/.test(repo || '') || /\/\.{1,2}$/.test(repo)) throw new Error('repo')
+    const token = project.private ? env['GITHUB_TOKEN_' + event.guild_id] : undefined
+    if (project.private && !token) throw new Error('token')
+    return requestGithub(repo, path, token)
+  }
+  if (name === 'api예시') return apiExample(project, args.기능, path => github(repo, path))
+  if (!repo) return '이 프로젝트에 GitHub 저장소를 연결해주세요.'
   if (name.startsWith('pr')) {
     if (!/^[1-9]\d{0,9}$/.test(args.번호)) return 'PR 번호를 숫자로 입력해주세요.'
     const path = 'pulls/' + args.번호
@@ -167,11 +178,6 @@ export async function execute(event, env, project) {
   if (!file.content || file.size > 32000) return '32KB 이내의 명세 파일을 지정해주세요.'
   const spec = new TextDecoder().decode(Uint8Array.from(atob(file.content), c => c.charCodeAt(0)))
   const source = '[명세](<' + file.html_url + '>)\n'
-  if (name === 'api예시') {
-    if (args.기능 !== project.feature) return '등록된 API 예시가 없어요.'
-    const section = spec.split(/^## API\s*$/m)[1]?.split(/^## /m)[0]?.trim()
-    return section ? source + section : '명세에서 API 섹션을 찾지 못했어요.'
-  }
   return source + await gemini(env, '제공한 명세로 질문에 답하고 근거가 부족하면 확인이 필요하다고 알려주세요.', { spec, question: args.내용 })
 }
 

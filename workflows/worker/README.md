@@ -43,3 +43,25 @@ Discord 개발자 포털에서 앱을 만들거나 기존 앱을 선택한다. �
 팀원은 버튼으로 한 표를 행사하고 확정 전까지 바꿀 수 있다. D1에는 중복 집계를 막기 위해 사용자 ID와 선택을 저장한다. 관리 권한자가 **결과 확정**을 누르면 단독 1위가 같은 대화의 팀 결정으로 저장되고, 같은 주제의 미결 질문도 확정된다. 동점이거나 표가 없으면 투표가 계속된다. `/결정조회`에서 결과와 원본 링크를 확인한다.
 
 기존 설치는 schema.sql을 D1에 다시 적용한 뒤 Worker를 배포하고 슬래시 명령을 다시 등록한다.
+
+## 비공개 저장소와 API 검색
+
+PROJECTS의 서버별 설정 예시다. 실제 서버와 채널 ID로 바꾼다.
+
+```json
+{
+  "서버ID": {
+    "channels": ["개발팀채널ID"],
+    "repo": "organization/backend",
+    "private": true,
+    "specs": {"로그인": "docs/login.md", "회원 가입": "docs/join.md"},
+    "openapi": "https://api.example.org/v3/api-docs"
+  }
+}
+```
+
+- 비공개 저장소는 해당 저장소만 선택한 읽기 전용 GitHub 토큰을 준비한다. API 파일은 Contents, PR은 Pull requests, 검사 결과는 Checks 읽기 권한이 필요하다. Checks를 지원하는 토큰을 사용한다. `npx wrangler secret put GITHUB_TOKEN_서버ID`에서 서버ID를 숫자로 바꿔 등록하고 만료 시 교체한다. 토큰은 PROJECTS에 넣지 않는다.
+- 허용된 채널과 하위 스레드 구성원에게 저장소 권한과 무관하게 결과가 보인다. 팀 전용 채널만 허용한다. 비공개 저장소 자료는 /pr리뷰 및 /질문으로 AI에 보내지 않는다. Notion 연결은 별도다.
+- specs와 openapi는 각각 선택 사항이다. 기존 spec과 feature도 유지된다. Markdown은 파일당 32KB까지 `## API` 섹션을 사용한다. OpenAPI는 1,000,000바이트 이하의 3.x JSON만 지원한다. 외부 참조는 따라가지 않는다.
+- openapi는 신뢰하는 HTTPS JSON 주소(쿼리, 인증, 리디렉션 없이 접근 가능) 또는 저장소 기본 브랜치의 파일 경로(예: docs/openapi.json)를 넣는다. Swagger UI HTML 주소는 사용할 수 없다. 비공개 문서는 공개하지 말고 저장소 경로를 사용한다. 매 요청에 다시 읽으므로 서버 배포 또는 JSON 파일 갱신 이후 반영된다. 소스에서 파일을 자동 생성하지 않는다.
+- /api예시 기능에 목록, 기능명, 태그, operationId, 경로 또는 GET /users를 입력한다. 일치하는 후보를 최대 15개 보여준다. 단일 결과는 JSON 예시와 응답 상태 최대 4개를 표시한다. 예시가 없으면 가능한 경우 필드와 타입을 보여준다. 긴 결과는 원문 링크에서 확인한다.

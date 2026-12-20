@@ -132,3 +132,56 @@ test('공개 PR 검사, 리뷰, 명세 질문과 API 조회', async t => {
   assert.match(await execute(event('질문', { 내용: '생성' }), env, project), /테스트 답변/)
   assert.match(await execute(event('api예시', { 기능: '생성' }), env, project), /POST \/posts/)
 })
+
+test('서버별 비공개 PR 검사와 Markdown 다중 검색, 토큰 누락 및 AI 전송 차단', async t => {
+  const project = { private: true, repo: 'team/api', specs: { '회원 가입': 'join.md', '회원 조회': 'read.md' } }
+  const env = { GITHUB_TOKEN_1: 'test-only' }
+  const api = 기능 => execute(event('api예시', { 기능 }), env, project)
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls++
+    assert.ok(url.startsWith('https://api.github.com/repos/team/api/'))
+    assert.equal(options.headers.Authorization, 'Bearer test-only')
+    assert.equal(options.redirect, 'error')
+    if (url.includes('/check-runs')) return Response.json({ check_runs: [{ name: 'CI', conclusion: 'success' }] })
+    if (url.endsWith('/pulls/7')) return Response.json({ head: { sha: 'a'.repeat(40) } })
+    assert.ok(url.endsWith('/contents/join.md'))
+    return Response.json({ content: Buffer.from('## API\nPOST /join').toString('base64'), html_url: url })
+  })
+  assert.match(await api('회원'), /회원 가입.*\n.*회원 조회/)
+  assert.match(await execute(event('pr리뷰', { 번호: '7' }), env, project), /전달하지/)
+  assert.match(await execute(event('api예시', { 기능: '회원가입' }), {}, project), /권한/)
+  assert.equal(calls, 0)
+  assert.match(await api('회원가입'), /POST \/join/)
+  assert.match(await execute(event('pr검증', { 번호: '7' }), env, project), /success/)
+  assert.equal(calls, 3)
+})
+
+test('OpenAPI 경로 구분, 최신 JSON 재조회, 로컬 참조, 외부 요청 토큰 격리', async t => {
+  const project = { private: true, repo: 'team/api', openapi: 'https://example.org/v3/api-docs' }
+  const api = 기능 => execute(event('api예시', { 기능 }), { GITHUB_TOKEN_1: 'key' }, project)
+  let version = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const doc = { openapi: '3.1.0', paths: { '/users': {
+      get: { summary: '회원 조회' },
+      post: { summary: '회원 등록', operationId: 'join', tags: ['계정'],
+        requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } } },
+        responses: { 201: { content: { 'application/json': { example: { id: ++version } } } } } }
+    } }, components: { schemas: { User: { example: { name: '예지' } } } } }
+    if (url.endsWith('/contents/api.json')) {
+      assert.equal(options.headers.Authorization, 'Bearer key')
+      return Response.json({ content: Buffer.from(JSON.stringify(doc)).toString('base64'), html_url: url })
+    }
+    assert.equal(url, project.openapi)
+    assert.equal(options.headers, undefined)
+    assert.equal(options.cache, 'no-store')
+    return Response.json(doc)
+  })
+  assert.match(await api('/users'), /GET \/users.*\n.*POST \/users/)
+  assert.match(await api('회원등록'), /예지[\s\S]*HTTP 201[\s\S]*"id": 2/)
+  assert.match(await api('POST /users'), /"id": 3/)
+  assert.match(await api('계정'), /예지/)
+  assert.match(await api('없는기능'), /일치하는 API가 없/)
+  project.openapi = 'api.json'
+  assert.match(await api('join'), /예지/)
+})
