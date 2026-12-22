@@ -83,4 +83,14 @@ class PostTest {
         assertThrows(InvalidPostException.class,
                 () -> new Post("제목", " " + "나".repeat(4_999) + " "));
     }
+
+    @Test
+    void countsEmojiAsTwoUtf16UnitsInTitle() {
+        String maximumTitle = "😀".repeat(50);
+
+        assertEquals(maximumTitle, new Post(maximumTitle, "본문").getTitle());
+        InvalidPostException exception = assertThrows(InvalidPostException.class,
+                () -> new Post(maximumTitle + "가", "본문"));
+        assertTrue(exception.getMessage().contains("제목"));
+    }
 }
